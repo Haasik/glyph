@@ -6,9 +6,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
-import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.IBinder
 import android.os.SystemClock
 import android.service.quicksettings.TileService
@@ -18,7 +21,9 @@ import com.nothing.ketchum.GlyphMatrixManager
 class VisualizerService : Service() {
 
     companion object {
-        const val ACTION_STOP = "com.example.comexampleglyphviz.STOP"
+        const val ACTION_STOP = "com.example.glyph.STOP"
+        private const val EXTRA_CODE = "code"
+        private const val EXTRA_DATA = "data"
         private const val CHANNEL_ID = "glyph_viz"
         private const val NOTIF_ID = 1
         private const val SAMPLE_RATE = 44100
@@ -30,8 +35,12 @@ class VisualizerService : Service() {
         var running = false
             private set
 
-        fun start(ctx: Context) =
-            ctx.startForegroundService(Intent(ctx, VisualizerService::class.java))
+        fun start(ctx: Context, resultCode: Int, data: Intent) {
+            val i = Intent(ctx, VisualizerService::class.java)
+                .putExtra(EXTRA_CODE, resultCode)
+                .putExtra(EXTRA_DATA, data)
+            ctx.startForegroundService(i)
+        }
 
         fun stop(ctx: Context) =
             ctx.startService(Intent(ctx, VisualizerService::class.java).setAction(ACTION_STOP))
@@ -39,6 +48,7 @@ class VisualizerService : Service() {
 
     private var gm: GlyphMatrixManager? = null
     private var worker: Thread? = null
+    private var projection: MediaProjection? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -49,7 +59,34 @@ class VisualizerService : Service() {
         }
         if (running) return START_NOT_STICKY
 
-        startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        val resultCode = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
+        val data = intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+
+        startForeground(
+            NOTIF_ID, buildNotification(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        )
+        if (data == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            val mpm = getSystemService(MediaProjectionManager::class.java)
+            val proj = mpm.getMediaProjection(resultCode, data)
+            if (proj == null) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            proj.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, null)
+            projection = proj
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         running = true
         refreshTile()
 
@@ -67,19 +104,29 @@ class VisualizerService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startAudioThread(manager: GlyphMatrixManager) {
+        val proj = projection ?: return
         worker = Thread {
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-            )
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuf, FRAME * 4)
-            )
-            val analyzer = SpectrumAnalyzer(MATRIX, SAMPLE_RATE, FRAME)
-            val buf = ShortArray(FRAME)
-            var last = 0L
+            var rec: AudioRecord? = null
             try {
+                val config = AudioPlaybackCaptureConfiguration.Builder(proj)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .build()
+                val format = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build()
+                rec = AudioRecord.Builder()
+                    .setAudioPlaybackCaptureConfig(config)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(FRAME * 8)
+                    .build()
+
+                val analyzer = SpectrumAnalyzer(MATRIX, SAMPLE_RATE, FRAME)
+                val buf = ShortArray(FRAME)
+                var last = 0L
                 rec.startRecording()
                 while (running && !Thread.currentThread().isInterrupted) {
                     val read = rec.read(buf, 0, FRAME)
@@ -93,8 +140,8 @@ class VisualizerService : Service() {
                 }
             } catch (_: Exception) {
             } finally {
-                try { rec.stop() } catch (_: Exception) {}
-                rec.release()
+                try { rec?.stop() } catch (_: Exception) {}
+                rec?.release()
             }
         }.also { it.start() }
     }
@@ -115,6 +162,8 @@ class VisualizerService : Service() {
         running = false
         worker?.interrupt()
         worker = null
+        try { projection?.stop() } catch (_: Exception) {}
+        projection = null
         gm?.let {
             try { it.closeAppMatrix() } catch (_: Exception) {}
             try { it.unInit() } catch (_: Exception) {}
@@ -146,7 +195,7 @@ class VisualizerService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Glyph vizualizér běží")
-            .setContentText("Matice reaguje na zvuk")
+            .setContentText("Matice reaguje na přehrávanou hudbu")
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Vypnout", stopIntent).build())
             .setOngoing(true)

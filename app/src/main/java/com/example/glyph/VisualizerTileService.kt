@@ -13,14 +13,12 @@ class VisualizerTileService : TileService() {
         if (VisualizerService.running) {
             VisualizerService.stop(this)
         } else {
-            try {
-                VisualizerService.start(this)
-            } catch (e: Exception) {
-                val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivityAndCollapse(
-                    PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE)
-                )
-            }
+            val i = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_AUTOSTART, true)
+            startActivityAndCollapse(
+                PendingIntent.getActivity(this, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            )
         }
         updateTile()
     }
