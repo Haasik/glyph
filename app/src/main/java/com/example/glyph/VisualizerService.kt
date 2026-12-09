@@ -142,6 +142,8 @@ class VisualizerService : Service() {
             } finally {
                 try { rec?.stop() } catch (_: Exception) {}
                 rec?.release()
+
+                try { manager.setAppMatrixFrame(IntArray(MATRIX * MATRIX)) } catch (_: Exception) {}
             }
         }.also { it.start() }
     }
@@ -161,10 +163,14 @@ class VisualizerService : Service() {
     override fun onDestroy() {
         running = false
         worker?.interrupt()
+        // počkej, až vlákno pošle prázdný snímek (nejvýš půl sekundy)
+        try { worker?.join(500) } catch (_: Exception) {}
         worker = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
         gm?.let {
+            try { it.setAppMatrixFrame(IntArray(MATRIX * MATRIX)) } catch (_: Exception) {}
+            try { Thread.sleep(100) } catch (_: Exception) {}
             try { it.closeAppMatrix() } catch (_: Exception) {}
             try { it.unInit() } catch (_: Exception) {}
         }

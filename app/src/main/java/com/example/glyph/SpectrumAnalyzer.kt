@@ -67,7 +67,8 @@ class SpectrumAnalyzer(
         peakDb = max(frameMaxDb, peakDb - 0.15f)
 
         for (b in 0 until bands) {
-            val x = ((db[b] - (peakDb - RANGE_DB)) / RANGE_DB).coerceIn(0f, 1f)
+            val range = GlyphSettings.rangeDb
+            val x = ((db[b] - (peakDb - range)) / range).coerceIn(0f, 1f)
             val target = x.pow(1.6f)
             levels[b] = if (target > levels[b]) {
                 levels[b] + (target - levels[b]) * 0.7f
