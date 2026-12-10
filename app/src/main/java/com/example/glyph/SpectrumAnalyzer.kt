@@ -11,12 +11,11 @@ class SpectrumAnalyzer(
         /** Pod touto hlasitostí je „ticho". */
         const val NOISE_GATE = 6000f
 
-        /** Kolik dB pod nejhlasitějším pásmem ještě sloupec svítí.
-         *  Menší číslo = sloupce nižší a víc se liší. Větší = vyšší a plošší. */
-        const val RANGE_DB = 28f
+        /** Nejnižší „strop" v dB, aby se tiché šumy nezesilovaly. */
+        const val FLOOR_DB = 85f
 
-        /** Zesílení výšek, protože v hudbě jsou basy mnohem silnější. */
-        const val TILT_DB = 1.3f
+        /** Kolik váhy má strop konkrétního pásma (zbytek je společný strop). 0..1 */
+        const val BAND_WEIGHT = 0.6f
     }
 
     private val re = FloatArray(n)
@@ -24,6 +23,7 @@ class SpectrumAnalyzer(
     private val window = FloatArray(n) { (0.5 - 0.5 * cos(2 * PI * it / (n - 1))).toFloat() }
     private val edges = IntArray(bands + 1)
     private val levels = FloatArray(bands)
+    private val bandPeak = FloatArray(bands)
     private var peakDb = 0f
 
     init {
@@ -54,7 +54,7 @@ class SpectrumAnalyzer(
             for (k in lo until hi) sum += hypot(re[k], im[k])
             val mag = sum / (hi - lo)
             frameMaxMag = max(frameMaxMag, mag)
-            db[b] = 20f * log10(mag + 1f) + b * TILT_DB
+            db[b] = 20f * log10(mag + 1f)
             frameMaxDb = max(frameMaxDb, db[b])
         }
 
@@ -63,12 +63,13 @@ class SpectrumAnalyzer(
             return levels
         }
 
-        // „strop" se okamžitě zvedne při hlasitém zvuku a pomalu klesá
         peakDb = max(frameMaxDb, peakDb - 0.15f)
+        val range = GlyphSettings.rangeDb
 
         for (b in 0 until bands) {
-            val range = GlyphSettings.rangeDb
-            val x = ((db[b] - (peakDb - range)) / range).coerceIn(0f, 1f)
+            bandPeak[b] = max(db[b], bandPeak[b] - 0.12f)
+            val ref = max(BAND_WEIGHT * bandPeak[b] + (1f - BAND_WEIGHT) * peakDb, FLOOR_DB)
+            val x = ((db[b] - (ref - range)) / range).coerceIn(0f, 1f)
             val target = x.pow(1.6f)
             levels[b] = if (target > levels[b]) {
                 levels[b] + (target - levels[b]) * 0.7f
